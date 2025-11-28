@@ -1,0 +1,81 @@
+{
+  "Comment": "Procesar lista de emails y enviar notificaciones",
+  "StartAt": "ProcesarEmails",
+  "States": {
+    "ProcesarEmails": {
+      "Type": "Map",
+      "ItemsPath": "$.emails",
+      "MaxConcurrency": 3,
+      "Iterator": {
+        "StartAt": "ProcesarEmail",
+        "States": {
+          "ProcesarEmail": {
+            "Type": "Task",
+            "Resource": "${ProcessEmailFunctionArn}",
+            "End": true,
+            "Retry": [
+              {
+                "ErrorEquals": ["Lambda.ServiceException"],
+                "IntervalSeconds": 1,
+                "MaxAttempts": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "ErrorFallback"
+              }
+            ]
+          },
+          "ErrorFallback": {
+            "Type": "Pass",
+            "Result": {
+              "email.$": "$.email",
+              "message.$": "$.message",
+              "processed": false,
+              "error": "Processing failed"
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.processedEmails",
+      "Next": "GenerarResumen"
+    },
+    "GenerarResumen": {
+      "Type": "Task",
+      "Resource": "${GenerateSummaryFunctionArn}",
+      "Next": "EnviarNotificacion"
+    },
+    "EnviarNotificacion": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${NotificationTopicArn}",
+        "Subject": "Email Processing Complete",
+        "Message.$": "States.JsonToString($)"
+      },
+      "End": true,
+      "Retry": [
+        {
+          "ErrorEquals": ["SNS.InvalidParameter"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "ErrorHandler": {
+      "Type": "Fail",
+      "Error": "ProcessingError",
+      "Cause": "Error processing emails"
+    }
+  }
+}

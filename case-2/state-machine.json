@@ -1,0 +1,60 @@
+{
+  "Comment": "Obtener datos de múltiples fuentes en paralelo",
+  "StartAt": "ObtenerDatosEnParalelo",
+  "States": {
+    "ObtenerDatosEnParalelo": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "ObtenerDatosAPI1",
+          "States": {
+            "ObtenerDatosAPI1": {
+              "Type": "Task",
+              "Resource": "${FetchDataFunctionArn}",
+              "Parameters": {
+                "source": "API-1",
+                "url.$": "$.urls[0]"
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "ObtenerDatosAPI2",
+          "States": {
+            "ObtenerDatosAPI2": {
+              "Type": "Task",
+              "Resource": "${FetchDataFunctionArn}",
+              "Parameters": {
+                "source": "API-2",
+                "url.$": "$.urls[1]"
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "ObtenerDatosAPI3",
+          "States": {
+            "ObtenerDatosAPI3": {
+              "Type": "Task",
+              "Resource": "${FetchDataFunctionArn}",
+              "Parameters": {
+                "source": "API-3",
+                "url.$": "$.urls[2]"
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.results",
+      "Next": "AgregarResultados"
+    },
+    "AgregarResultados": {
+      "Type": "Task",
+      "Resource": "${AggregateResultsFunctionArn}",
+      "End": true
+    }
+  }
+}

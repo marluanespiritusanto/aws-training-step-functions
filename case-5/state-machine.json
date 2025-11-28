@@ -1,0 +1,157 @@
+{
+  "Comment": "Solicitud de aprobación con intervención humana",
+  "StartAt": "CrearSolicitud",
+  "States": {
+    "CrearSolicitud": {
+      "Type": "Task",
+      "Resource": "${CreateRequestFunctionArn}",
+      "Next": "GuardarSolicitudPendiente",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "GuardarSolicitudPendiente": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:putItem",
+      "Parameters": {
+        "TableName": "${RequestsTable}",
+        "Item": {
+          "requestId": {
+            "S.$": "$.requestId"
+          },
+          "requesterName": {
+            "S.$": "$.requesterName"
+          },
+          "amount": {
+            "N.$": "States.Format('{}', $.amount)"
+          },
+          "reason": {
+            "S.$": "$.reason"
+          },
+          "status": {
+            "S": "PENDING_APPROVAL"
+          },
+          "createdAt": {
+            "S.$": "States.Format('{}', $$.Execution.StartTime)"
+          }
+        }
+      },
+      "ResultPath": "$.saveResult",
+      "Next": "EnviarAColaAprobacion",
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "EnviarAColaAprobacion": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sqs:sendMessage",
+      "Parameters": {
+        "QueueUrl": "${ApprovalQueueUrl}",
+        "MessageBody.$": "States.JsonToString($)"
+      },
+      "ResultPath": "$.sqsResult",
+      "Next": "EsperarAprobacion",
+      "Retry": [
+        {
+          "ErrorEquals": ["SQS.QueueDoesNotExist"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "EsperarAprobacion": {
+      "Type": "Wait",
+      "Seconds": 10,
+      "Next": "VerificarEstado"
+    },
+    "VerificarEstado": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:getItem",
+      "Parameters": {
+        "TableName": "${RequestsTable}",
+        "Key": {
+          "requestId": {
+            "S.$": "$.requestId"
+          }
+        }
+      },
+      "ResultPath": "$.verification",
+      "Next": "DecidirAccion"
+    },
+    "DecidirAccion": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.verification.Item.status.S",
+          "StringEquals": "APPROVED",
+          "Next": "AprobarSolicitud"
+        },
+        {
+          "Variable": "$.verification.Item.status.S",
+          "StringEquals": "REJECTED",
+          "Next": "RechazarSolicitud"
+        }
+      ],
+      "Default": "EsperarMasTiempo"
+    },
+    "AprobarSolicitud": {
+      "Type": "Pass",
+      "Parameters": {
+        "requestId.$": "$.requestId",
+        "status": "APPROVED",
+        "message": "Request approved successfully",
+        "approverComment.$": "$.verification.Item.approverComment.S"
+      },
+      "End": true
+    },
+    "RechazarSolicitud": {
+      "Type": "Pass",
+      "Parameters": {
+        "requestId.$": "$.requestId",
+        "status": "REJECTED",
+        "message": "Request rejected",
+        "approverComment.$": "$.verification.Item.approverComment.S"
+      },
+      "End": true
+    },
+    "EsperarMasTiempo": {
+      "Type": "Wait",
+      "Seconds": 5,
+      "Next": "VerificarEstado"
+    },
+    "ErrorHandler": {
+      "Type": "Fail",
+      "Error": "ProcessingError",
+      "Cause": "Error processing approval request"
+    }
+  }
+}

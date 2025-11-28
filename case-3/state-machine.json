@@ -1,0 +1,90 @@
+{
+  "Comment": "Validar datos y guardar en DynamoDB si son válidos",
+  "StartAt": "ValidarDatos",
+  "States": {
+    "ValidarDatos": {
+      "Type": "Task",
+      "Resource": "${ValidateDataFunctionArn}",
+      "Next": "DecidirAccion",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "DecidirAccion": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.isValid",
+          "BooleanEquals": true,
+          "Next": "GuardarEnDynamoDB"
+        }
+      ],
+      "Default": "RechazarDatos"
+    },
+    "GuardarEnDynamoDB": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:putItem",
+      "Parameters": {
+        "TableName": "${UsersTable}",
+        "Item": {
+          "userId": {
+            "S.$": "$.userId"
+          },
+          "email": {
+            "S.$": "$.email"
+          },
+          "age": {
+            "N.$": "States.Format('{}', $.age)"
+          },
+          "status": {
+            "S": "ACTIVE"
+          },
+          "createdAt": {
+            "S.$": "States.Format('{}', $$.Execution.StartTime)"
+          }
+        }
+      },
+      "End": true,
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "RechazarDatos": {
+      "Type": "Pass",
+      "Result": {
+        "status": "REJECTED",
+        "reason.$": "$.reason",
+        "message": "Data validation failed"
+      },
+      "End": true
+    },
+    "ErrorHandler": {
+      "Type": "Fail",
+      "Error": "ValidationError",
+      "Cause": "Error validating or saving data"
+    }
+  }
+}

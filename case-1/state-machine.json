@@ -1,0 +1,36 @@
+{
+  "Comment": "Health Check con reintentos automáticos",
+  "StartAt": "VerificarServicio",
+  "States": {
+    "VerificarServicio": {
+      "Type": "Task",
+      "Resource": "${CheckServiceFunctionArn}",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "NotificarListo",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "ErrorHandler"
+        }
+      ]
+    },
+    "NotificarListo": {
+      "Type": "Task",
+      "Resource": "${NotifyReadyFunctionArn}",
+      "End": true
+    },
+    "ErrorHandler": {
+      "Type": "Fail",
+      "Error": "ServiceUnavailable",
+      "Cause": "Service failed to become ready after multiple attempts"
+    }
+  }
+}
